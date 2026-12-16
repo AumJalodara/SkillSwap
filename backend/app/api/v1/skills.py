@@ -14,8 +14,14 @@ def get_skills(db: Session = Depends(get_db)):
     return db.query(Skill).all()
 
 @router.post("/", response_model=SkillResponse)
-def create_skill(skill_in: SkillCreate, db: Session = Depends(get_db)):
-    db_skill = db.query(Skill).filter(Skill.name == skill_in.name).first()
+def create_skill(skill_in: SkillCreate, db: Session = Depends(get_db),
+                 current_user: User = Depends(deps.get_current_active_user)):
+    from sqlalchemy import func
+
+    skill_in.name = skill_in.name.strip()
+    if not 1 <= len(skill_in.name) <= 100 or len(skill_in.category or "") > 100:
+        raise HTTPException(400, "Enter a skill name and category of up to 100 characters")
+    db_skill = db.query(Skill).filter(func.lower(Skill.name) == skill_in.name.lower()).first()
     if db_skill:
         raise HTTPException(status_code=400, detail="Skill already exists")
     new_skill = Skill(name=skill_in.name, category=skill_in.category, description=skill_in.description)
@@ -73,13 +79,6 @@ def delete_user_skill(
         UserSkill.id == user_skill_id,
         UserSkill.user_id == current_user.id
     ).first()
-
-    # Fallback to match by skill_id if user_skill_id was not the row id
-    if not user_skill:
-        user_skill = db.query(UserSkill).filter(
-            UserSkill.skill_id == user_skill_id,
-            UserSkill.user_id == current_user.id
-        ).first()
 
     if not user_skill:
         raise HTTPException(status_code=404, detail="User skill association not found")

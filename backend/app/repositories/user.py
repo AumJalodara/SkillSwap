@@ -21,6 +21,6 @@ def create_user(db: Session, user: UserCreate):
         availability=user.availability
     )
     db.add(db_user)
-    db.commit()
-    db.refresh(db_user)
+    # Registration commits the account together with its signup credits.
+    db.flush()
     return db_user

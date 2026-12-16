@@ -8,6 +8,7 @@ interface RequestSessionModalProps {
   onClose: () => void;
   match: {
     id: number;
+    partner_skill_ids?: number[];
     user1_id: number;
     user2_id: number;
     user1?: { id: number; name: string };
@@ -107,7 +108,7 @@ export default function RequestSessionModal({
 
   const displaySkills = role === 'TEACH'
     ? allSkills.filter((s: any) => myTeachingSkillIds.includes(s.id))
-    : allSkills;
+    : allSkills.filter((s: any) => match?.partner_skill_ids?.includes(s.id) ?? true);
 
   return (
     <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
@@ -196,6 +197,9 @@ export default function RequestSessionModal({
                   </option>
                 ))}
               </select>
+            )}
+            {role === 'LEARN' && !skillsLoading && displaySkills.length === 0 && (
+              <p className="text-sm text-slate-500">Your partner has no teaching skills listed. You can offer to teach instead.</p>
             )}
             {role === 'TEACH' && displaySkills.length === 0 && (
               <p className="text-xs text-amber-600 mt-1">

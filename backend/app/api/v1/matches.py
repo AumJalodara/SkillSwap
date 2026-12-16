@@ -5,7 +5,7 @@ from app.core.database import get_db
 from app.api import deps
 from app.models.user import User
 from app.models.match import Match, MatchStatus
-from app.schemas.match import MatchResponse
+from app.schemas.match import MatchResponse, AcceptedMatch
 from app.matching.recommendation import get_recommendations
 from app.matching.schemas import RecommendationResponse
 from app.services.notification_service import create_notification
@@ -38,9 +38,11 @@ def request_match(
     existing_match = db.query(Match).filter(
         ((Match.user1_id == current_user.id) & (Match.user2_id == user_id)) |
         ((Match.user1_id == user_id) & (Match.user2_id == current_user.id))
-    ).first()
+    ).filter(Match.status.in_([MatchStatus.ACCEPTED, MatchStatus.PENDING, MatchStatus.BLOCKED])).first()
     
     if existing_match:
+        if existing_match.status == MatchStatus.BLOCKED:
+            raise HTTPException(403, "Match unavailable")
         if existing_match.status == MatchStatus.PENDING:
             raise HTTPException(status_code=400, detail="Match request already exists")
         elif existing_match.status == MatchStatus.ACCEPTED:
@@ -145,7 +147,7 @@ def get_pending_matches(
     ).all()
     return matches
 
-@router.get("/accepted", response_model=List[MatchResponse])
+@router.get("/accepted", response_model=List[AcceptedMatch])
 def get_accepted_matches(
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user)
@@ -154,5 +156,9 @@ def get_accepted_matches(
         ((Match.user1_id == current_user.id) | (Match.user2_id == current_user.id)),
         Match.status == MatchStatus.ACCEPTED
     ).all()
-    return matches
+    from app.models.skill import SkillType
 
+    for match in matches:
+        partner = match.user2 if match.user1_id == current_user.id else match.user1
+        match.partner_skill_ids = [s.skill_id for s in partner.skills if s.type == SkillType.TEACH]
+    return matches

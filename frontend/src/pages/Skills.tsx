@@ -17,10 +17,9 @@ export default function Skills() {
 
   // AI Extraction State
   const [aiText, setAiText] = useState('');
-  const [aiSuggestions, setAiSuggestions] = useState<{ teaching: string[]; learning: string[] } | null>(null);
+  const [aiSuggestions, setAiSuggestions] = useState<{ source?: string; teaching: string[]; learning: string[] } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
-  const [addedAiSkills, setAddedAiSkills] = useState<Record<string, boolean>>({});
 
   // Fetch all available skills
   const { data: allSkills = [], isLoading: skillsLoading } = useQuery({
@@ -105,6 +104,7 @@ export default function Skills() {
   const handleExtractAi = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!aiText.trim()) return;
+    setAiSuggestions(null);
     setAiLoading(true);
     setAiError('');
     try {
@@ -124,7 +124,6 @@ export default function Skills() {
     } else {
       createSkillMutation.mutate({ name, type });
     }
-    setAddedAiSkills(prev => ({ ...prev, [`${type}_${name}`]: true }));
   };
 
   return (
@@ -145,14 +144,14 @@ export default function Skills() {
         <div className="flex items-center space-x-2 mb-3">
           <Sparkles className="w-5 h-5 text-indigo-600" />
           <h2 className="text-lg font-bold text-slate-900">AI Skill Assistant</h2>
-          <span className="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-semibold">Groq AI</span>
+          <span className="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-semibold">{aiSuggestions?.source === 'local' ? 'Local suggestions' : 'Optional AI'}</span>
         </div>
         <p className="text-sm text-slate-600 mb-4">
-          Describe your background, what you enjoy doing, or what you hope to learn. Our AI will automatically parse skills for your profile.
+          Describe your background, what you enjoy doing, or what you hope to learn. With AI enabled, your text goes to Groq. Review each suggestion before adding it.
         </p>
 
         <form onSubmit={handleExtractAi} className="space-y-3">
-          <textarea
+          <textarea maxLength={2000}
             value={aiText}
             onChange={(e) => setAiText(e.target.value)}
             rows={2}
@@ -192,7 +191,7 @@ export default function Skills() {
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   {aiSuggestions.teaching.map((skillName, idx) => {
-                    const isAdded = addedAiSkills[`TEACH_${skillName}`];
+                    const isAdded = mySkills.some((s: any) => s.type === 'TEACH' && s.skill?.name.toLowerCase() === skillName.toLowerCase());
                     return (
                       <button
                         key={idx}
@@ -221,7 +220,7 @@ export default function Skills() {
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   {aiSuggestions.learning.map((skillName, idx) => {
-                    const isAdded = addedAiSkills[`LEARN_${skillName}`];
+                    const isAdded = mySkills.some((s: any) => s.type === 'LEARN' && s.skill?.name.toLowerCase() === skillName.toLowerCase());
                     return (
                       <button
                         key={idx}

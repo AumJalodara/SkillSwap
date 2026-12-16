@@ -22,3 +22,7 @@ class MatchResponse(MatchBase):
     user1: UserResponse
     user2: UserResponse
 
+
+
+class AcceptedMatch(MatchResponse):
+    partner_skill_ids: list[int]

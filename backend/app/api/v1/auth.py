@@ -2,6 +2,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from app.core.database import get_db
 from app.core.security import verify_password, create_access_token
 from app.core.config import settings
@@ -21,7 +22,11 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
             status_code=400,
             detail="The user with this email already exists in the system.",
         )
-    user = user_repo.create_user(db, user=user_in)
+    try:
+        user = user_repo.create_user(db, user=user_in)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Cannot register this account. Check the email address.")
     grant_initial_credits(db, user_id=user.id, amount=2)
     return user
 
