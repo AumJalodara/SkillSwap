@@ -18,7 +18,11 @@ interface ScheduleModalProps {
 export default function ScheduleModal({ isOpen, onClose, session }: ScheduleModalProps) {
   const queryClient = useQueryClient();
   const [scheduledAt, setScheduledAt] = useState(
-    session?.scheduled_at ? new Date(session.scheduled_at).toISOString().slice(0, 16) : ''
+    () => {
+      if (!session?.scheduled_at) return '';
+      const date = new Date(session.scheduled_at);
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    }
   );
   const [meetingLink, setMeetingLink] = useState(session?.meeting_link || '');
   const [duration, setDuration] = useState<number>(session?.duration_minutes || 60);
@@ -30,7 +34,7 @@ export default function ScheduleModal({ isOpen, onClose, session }: ScheduleModa
       if (scheduledAt) {
         payload.scheduled_at = new Date(scheduledAt).toISOString();
       }
-      if (meetingLink.trim()) {
+      if (meetingLink.trim() || session?.meeting_link) {
         payload.meeting_link = meetingLink.trim();
       }
       payload.duration_minutes = Number(duration);
@@ -44,7 +48,7 @@ export default function ScheduleModal({ isOpen, onClose, session }: ScheduleModa
       onClose();
     },
     onError: (err: any) => {
-      setError(err.response?.data?.detail || 'Failed to schedule session');
+      setError(err.response?.status === 422 ? 'Check the duration and enter a valid HTTP or HTTPS link.' : err.response?.data?.detail || 'Failed to schedule session');
     }
   });
 

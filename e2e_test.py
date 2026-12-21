@@ -1,4 +1,3 @@
-import httpx
 import uuid
 import sys
 import os
@@ -8,19 +7,26 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 def get_client_and_base():
-    try:
-        r = httpx.get("http://127.0.0.1:8000/docs", timeout=1.0)
-        if r.status_code == 200:
-            print("Connected to live server at http://127.0.0.1:8000")
-            return httpx.Client(timeout=10.0), "http://127.0.0.1:8000/api/v1"
-    except Exception:
-        pass
-    
-    print("Live server not running; using in-process TestClient.")
+    # Always use an isolated, migrated database. Never write to a running app.
+    import tempfile
+    import atexit
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    temp = tempfile.TemporaryDirectory()
+    atexit.register(temp.cleanup)
+    os.environ["DATABASE_URL"] = (
+        "postgresql://skillswap:test@127.0.0.1:5432/skillswap_ci"
+        if os.getenv("GITHUB_ACTIONS") == "true" and "--postgres-ci" in sys.argv
+        else "sqlite:///" + (Path(temp.name) / "test.db").as_posix()
+    )
+    os.environ["PRODUCTION"] = "false"
+    os.environ["GROQ_API_KEY"] = ""
+    config = Config(os.path.join(backend_dir, "alembic.ini"))
+    config.set_main_option("script_location", os.path.join(backend_dir, "migrations"))
+    command.upgrade(config, "head")
     from app.main import app
-    from app.core.database import Base, engine
     from fastapi.testclient import TestClient
-    Base.metadata.create_all(bind=engine)
     return TestClient(app), "/api/v1"
 
 def run_test():
@@ -32,6 +38,7 @@ def run_test():
     client, BASE_URL = get_client_and_base()
 
     with client:
+        assert client.get("/health").status_code == 200
         print(f"=== Starting E2E Verification ({uid}) ===")
 
         # 1. Register Alice
@@ -150,9 +157,9 @@ def run_test():
         assert r.json()["status"] == "SCHEDULED"
         assert r.json()["meeting_link"] == "https://meet.skillswap.com/react-session-1"
 
-        # 9. Bob completes Session (Credit transfer: Alice -1, Bob +1)
-        print("9. Bob completes session...")
-        r = client.patch(f"{BASE_URL}/sessions/{session_id}/complete", headers=bob_headers)
+        # 9. Alice completes Session (Credit transfer: Alice -1, Bob +1)
+        print("9. Alice completes session...")
+        r = client.patch(f"{BASE_URL}/sessions/{session_id}/complete", headers=alice_headers)
         assert r.status_code == 200, f"Session completion failed: {r.status_code} {r.text}"
         assert r.json()["status"] == "COMPLETED"
 
@@ -180,6 +187,8 @@ def run_test():
         assert r_ratings.status_code == 200
         assert len(r_ratings.json()) >= 1
         assert any(rating["review"] == "Bob was a fantastic mentor for React!" for rating in r_ratings.json())
+        assert next(s for s in client.get(f"{BASE_URL}/sessions/", headers=alice_headers).json()
+                    if s["id"] == session_id)["has_rated"]
         print("   Rating verified on Bob's profile.")
 
         # 12. Test Skill Deletion

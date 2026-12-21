@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from typing import List
 from app.core.database import get_db
 from app.api import deps
@@ -58,6 +58,7 @@ def create_session(
         raise HTTPException(status_code=400, detail="Learner does not have enough credits to request a session")
 
     db_session = DbSession(
+        requested_by=current_user.id,
         match_id=session_in.match_id,
         teacher_id=session_in.teacher_id,
         learner_id=session_in.learner_id,
@@ -88,9 +89,14 @@ def get_sessions(
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user)
 ):
-    sessions = db.query(DbSession).filter(
+    sessions = db.query(DbSession).options(
+        selectinload(DbSession.ratings), selectinload(DbSession.teacher),
+        selectinload(DbSession.learner), selectinload(DbSession.skill),
+    ).order_by(DbSession.id.desc()).filter(
         (DbSession.teacher_id == current_user.id) | (DbSession.learner_id == current_user.id)
     ).all()
+    for lesson in sessions:
+        lesson.has_rated = any(r.reviewer_id == current_user.id for r in lesson.ratings)
     return sessions
 
 @router.patch("/{session_id}/accept", response_model=SessionResponse)
@@ -99,7 +105,7 @@ def accept_session(
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user)
 ):
-    session = db.query(DbSession).filter(DbSession.id == session_id).first()
+    session = db.query(DbSession).filter(DbSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
         
@@ -109,6 +115,8 @@ def accept_session(
     if session.status != SessionStatus.REQUESTED:
         raise HTTPException(status_code=400, detail="Only REQUESTED sessions can be accepted")
         
+    if current_user.id == (session.requested_by or session.learner_id):
+        raise HTTPException(status_code=403, detail="Only the recipient can accept this request")
     session.status = SessionStatus.ACCEPTED
 
     other_user_id = session.learner_id if current_user.id == session.teacher_id else session.teacher_id
@@ -133,19 +141,21 @@ def schedule_session(
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user)
 ):
-    session = db.query(DbSession).filter(DbSession.id == session_id).first()
+    session = db.query(DbSession).filter(DbSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
         
     if current_user.id not in [session.teacher_id, session.learner_id]:
         raise HTTPException(status_code=403, detail="Not authorized")
         
-    if session.status not in [SessionStatus.REQUESTED, SessionStatus.ACCEPTED, SessionStatus.SCHEDULED]:
+    if session.status not in [SessionStatus.ACCEPTED, SessionStatus.SCHEDULED]:
         raise HTTPException(status_code=400, detail="Session cannot be scheduled from current state")
         
+    if not (session_in.scheduled_at or session.scheduled_at):
+        raise HTTPException(status_code=400, detail="Choose a session time")
     if session_in.scheduled_at:
         session.scheduled_at = session_in.scheduled_at
-    if session_in.meeting_link:
+    if "meeting_link" in session_in.model_fields_set:
         session.meeting_link = session_in.meeting_link
     if session_in.duration_minutes:
         session.duration_minutes = session_in.duration_minutes
@@ -173,7 +183,7 @@ def complete_session(
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user)
 ):
-    session = db.query(DbSession).filter(DbSession.id == session_id).first()
+    session = db.query(DbSession).filter(DbSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
         
@@ -183,6 +193,8 @@ def complete_session(
     if session.status != SessionStatus.SCHEDULED:
         raise HTTPException(status_code=400, detail="Only SCHEDULED sessions can be completed")
         
+    if current_user.id != session.learner_id:
+        raise HTTPException(status_code=403, detail="Only the learner can confirm the credit transfer")
     # Attempt to transfer credits
     transfer_credits_for_session(db, session)
     
@@ -209,7 +221,7 @@ def cancel_session(
     db: Session = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user)
 ):
-    session = db.query(DbSession).filter(DbSession.id == session_id).first()
+    session = db.query(DbSession).filter(DbSession.id == session_id).with_for_update().first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
         
@@ -236,3 +248,21 @@ def cancel_session(
     db.refresh(session)
     return session
 
+
+
+@router.post("/{session_id}/plan")
+async def plan_lesson(
+    session_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+):
+    from app.services.ai_service import session_plan
+
+    lesson = db.get(DbSession, session_id)
+    if not lesson or current_user.id not in (lesson.teacher_id, lesson.learner_id):
+        raise HTTPException(404, "Session not found")
+    if lesson.status not in (SessionStatus.ACCEPTED, SessionStatus.SCHEDULED):
+        raise HTTPException(400, "Plan an accepted or scheduled session")
+    skill, minutes = lesson.skill.name, lesson.duration_minutes
+    db.close()
+    return await session_plan(skill, minutes)

@@ -6,11 +6,13 @@ services:
     plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11
+        value: "3.11.14"
+      - key: PRODUCTION
+        value: "true"
       - key: SECRET_KEY
         generateValue: true
       - key: ALGORITHM
@@ -21,8 +23,6 @@ services:
         fromDatabase:
           name: skillswap-db
           property: connectionString
-      - key: GROQ_API_KEY
-        sync: false
       - key: FRONTEND_URL
         sync: false
 

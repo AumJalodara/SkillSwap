@@ -16,6 +16,7 @@ class Session(Base):
     __tablename__ = "sessions"
 
     id = Column(Integer, primary_key=True, index=True)
+    requested_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     match_id = Column(Integer, ForeignKey("matches.id"), nullable=False)
     teacher_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     learner_id = Column(Integer, ForeignKey("users.id"), nullable=False)

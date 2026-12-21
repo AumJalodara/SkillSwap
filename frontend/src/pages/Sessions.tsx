@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { Calendar, Clock, Video, CheckCircle, XCircle, Star } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import LessonPlan from '../components/LessonPlan';
 import RatingModal from '../components/RatingModal';
 import ScheduleModal from '../components/ScheduleModal';
 import RequestSessionModal from '../components/RequestSessionModal';
@@ -10,6 +11,7 @@ import RequestSessionModal from '../components/RequestSessionModal';
 export default function Sessions() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState("");
   const [ratingModalOpen, setRatingModalOpen] = useState(false);
   const [ratingSession, setRatingSession] = useState<any>(null);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -34,6 +36,8 @@ export default function Sessions() {
   });
 
   const acceptMutation = useMutation({
+    onMutate: () => { setActionError(""); },
+    onError: (err: any) => setActionError(err.response?.data?.detail || "Session update failed. Please retry."),
     mutationFn: async (sessionId: number) => {
       const res = await api.patch(`/sessions/${sessionId}/accept`);
       return res.data;
@@ -44,17 +48,22 @@ export default function Sessions() {
   });
 
   const completeMutation = useMutation({
+    onMutate: () => { setActionError(""); },
+    onError: (err: any) => setActionError(err.response?.data?.detail || "Session update failed. Please retry."),
     mutationFn: async (sessionId: number) => {
       const res = await api.patch(`/sessions/${sessionId}/complete`);
       return res.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sessions'] });
-      queryClient.invalidateQueries({ queryKey: ['credits'] });
+      queryClient.invalidateQueries({ queryKey: ['credits_balance'] });
+      queryClient.invalidateQueries({ queryKey: ['credits_transactions'] });
     }
   });
 
   const cancelMutation = useMutation({
+    onMutate: () => { setActionError(""); },
+    onError: (err: any) => setActionError(err.response?.data?.detail || "Session update failed. Please retry."),
     mutationFn: async (sessionId: number) => {
       const res = await api.patch(`/sessions/${sessionId}/cancel`);
       return res.data;
@@ -75,6 +84,7 @@ export default function Sessions() {
         <p className="text-slate-600 mt-2">Manage your upcoming and past skill exchanges.</p>
       </div>
 
+      {actionError && <p role="alert" className="text-red-700">{actionError}</p>}
       {acceptedMatches.length > 0 && (
         <div className="bg-white rounded-2xl shadow-sm border border-emerald-100 overflow-hidden mb-8">
           <div className="p-4 bg-emerald-50 border-b border-emerald-100">
@@ -118,7 +128,7 @@ export default function Sessions() {
               const otherUser = isTeacher ? session.learner : session.teacher;
               
               return (
-                <div key={session.id} className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:bg-slate-50 transition-colors">
+                <div key={session.id} className="p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-6 hover:bg-slate-50 transition-colors">
                   <div className="flex items-start space-x-4">
                     <div className="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center font-bold text-xl shrink-0">
                       {otherUser?.name?.charAt(0) || '?'}
@@ -136,7 +146,7 @@ export default function Sessions() {
                         with <span className="font-medium text-slate-900">{otherUser?.name || 'Unknown'}</span>
                       </p>
                       
-                      <div className="flex items-center space-x-4 mt-3 text-sm text-slate-500">
+                      <div className="flex flex-wrap items-center gap-3 mt-3 text-sm text-slate-500">
                         <div className="flex items-center">
                           <Clock className="w-4 h-4 mr-1" />
                           {session.duration_minutes} mins
@@ -151,11 +161,13 @@ export default function Sessions() {
                           Status: <span className="ml-1 font-semibold text-slate-700">{session.status}</span>
                         </div>
                       </div>
+                      {['ACCEPTED', 'SCHEDULED'].includes(session.status) &&
+                        <LessonPlan key={session.duration_minutes} id={session.id} />}
                     </div>
                   </div>
-                  
+
                   <div className="flex flex-col sm:flex-row gap-3 md:shrink-0">
-                    {session.status === 'REQUESTED' && session.teacher_id === user?.id && (
+                    {session.status === 'REQUESTED' && (session.requested_by ?? session.learner_id) !== user?.id && (
                       <button 
                         onClick={() => acceptMutation.mutate(session.id)}
                         disabled={acceptMutation.isPending}
@@ -197,18 +209,19 @@ export default function Sessions() {
                         >
                           <Calendar className="w-4 h-4 text-indigo-500" />
                         </button>
-                        <button 
+                        {isTeacher ? <span className="text-sm text-slate-500">Awaiting learner confirmation</span> : <button
                           onClick={() => completeMutation.mutate(session.id)}
                           disabled={completeMutation.isPending}
                           className="bg-emerald-500 text-white px-4 py-2 rounded-lg font-medium hover:bg-emerald-600 transition-colors flex items-center justify-center"
                         >
                           <CheckCircle className="w-4 h-4 mr-2" />
-                          Complete
-                        </button>
+                          Confirm & pay 1 credit
+                        </button>}
                       </>
                     )}
                     
-                    {session.status === 'COMPLETED' && (
+                    {session.status === 'COMPLETED' && session.has_rated && <span className="text-emerald-700">Rated</span>}
+                    {session.status === 'COMPLETED' && !session.has_rated && (
                       <button 
                         onClick={() => {
                           setRatingSession(session);

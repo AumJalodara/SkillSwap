@@ -62,18 +62,23 @@ def test_create_and_transition_session(client, db, test_users_and_skill):
     t_res = client.post("/api/v1/auth/login", data={"username": teacher.email, "password": "pass"})
     t_headers = {"Authorization": f"Bearer {t_res.json()['access_token']}"}
     
+    url = f"/api/v1/sessions/{session_id}"
+    assert client.patch(url + "/accept", headers=headers).status_code == 403
+    assert client.patch(url + "/schedule", headers=headers, json={}).status_code == 400
     # 2. Accept session
     res = client.patch(f"/api/v1/sessions/{session_id}/accept", headers=t_headers)
     assert res.status_code == 200
     assert res.json()["status"] == SessionStatus.ACCEPTED
     
     # 3. Schedule session
-    res = client.patch(f"/api/v1/sessions/{session_id}/schedule", headers=headers, json={})
+    res = client.patch(f"/api/v1/sessions/{session_id}/schedule", headers=headers, json={"scheduled_at": "2030-01-01T12:00:00Z"})
     assert res.status_code == 200
     assert res.json()["status"] == SessionStatus.SCHEDULED
     
     # 4. Complete session (Triggers credit transfer)
-    res = client.patch(f"/api/v1/sessions/{session_id}/complete", headers=t_headers)
+    assert client.patch(url + "/complete", headers=t_headers).status_code == 403
+    res = client.patch(url + "/complete", headers=headers)
+    assert client.patch(url + "/complete", headers=headers).status_code == 400
     assert res.status_code == 200
     assert res.json()["status"] == SessionStatus.COMPLETED
     
@@ -97,8 +102,8 @@ def test_session_insufficient_credits(client, db, test_users_and_skill):
     db.query(CreditTransaction).filter(CreditTransaction.user_id == learner.id).delete()
     db.commit()
     
-    # Login as teacher
-    t_res = client.post("/api/v1/auth/login", data={"username": teacher.email, "password": "pass"})
+    # Login as learner
+    t_res = client.post("/api/v1/auth/login", data={"username": learner.email, "password": "pass"})
     t_headers = {"Authorization": f"Bearer {t_res.json()['access_token']}"}
     
     # Create and bypass to SCHEDULED for testing directly in DB
@@ -113,3 +118,35 @@ def test_session_insufficient_credits(client, db, test_users_and_skill):
     res = client.patch(f"/api/v1/sessions/{sess.id}/complete", headers=t_headers)
     assert res.status_code == 400
     assert "not have enough credits" in res.json()["detail"]
+
+
+def test_teacher_offer_and_plan(client, test_users_and_skill, monkeypatch):
+    from app.core.security import create_access_token
+    from app.core.config import settings
+    from app.services import ai_service
+    monkeypatch.setattr(settings, "GROQ_API_KEY", None)
+    teacher, learner, skill, match = test_users_and_skill
+    sender = {"Authorization": "Bearer " + create_access_token(teacher.id)}
+    recipient = {"Authorization": "Bearer " + create_access_token(learner.id)}
+    matches = client.get("/api/v1/matches/accepted", headers=recipient).json()
+    assert matches[0]["partner_skill_ids"] == [skill.id]
+    response = client.post("/api/v1/sessions/", headers=sender, json={
+        "teacher_id": teacher.id, "learner_id": learner.id,
+        "match_id": match.id, "skill_id": skill.id,
+    })
+    assert response.json()["requested_by"] == teacher.id
+    url = "/api/v1/sessions/" + str(response.json()["id"])
+    assert client.patch(url + "/accept", headers=sender).status_code == 403
+    assert client.patch(url + "/accept", headers=recipient).status_code == 200
+    assert client.post(url + "/plan", headers=sender).json()["source"] == "template"
+    result = client.post("/api/v1/skills/extract", headers=sender, json={
+        "text": "I teach Python and I want to learn React."
+    }).json()
+    assert result == {"teaching": ["Python"], "learning": ["React"], "source": "local"}
+
+    async def mock_provider(prompt, data):
+        assert set(data) == {"skill", "minutes"}
+        return {"steps": ["Demo", "Practice", "Review"]}
+
+    monkeypatch.setattr(ai_service, "generate_json", mock_provider)
+    assert client.post(url + "/plan", headers=recipient).json()["source"] == "ai"
