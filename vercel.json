@@ -1,5 +1,6 @@
 {
-  "buildCommand": "cd frontend && npm install && npm run build",
+  "installCommand": "cd frontend && npm ci",
+  "buildCommand": "node -e \"if (!process.env.VITE_API_URL?.startsWith('https://')) throw Error('Set HTTPS VITE_API_URL including /api/v1')\" && cd frontend && npm run build",
   "outputDirectory": "frontend/dist",
   "rewrites": [
     {

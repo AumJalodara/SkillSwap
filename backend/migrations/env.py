@@ -17,7 +17,7 @@ from app.models import Base
 config = context.config
 
 # Overwrite sqlalchemy.url with normalized database URL
-config.set_main_option("sqlalchemy.url", DATABASE_URL)
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
