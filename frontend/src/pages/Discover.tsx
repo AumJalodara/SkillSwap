@@ -114,6 +114,9 @@ export default function Discover() {
       </div>
 
       {/* States */}
+      {requestMatchMutation.isError && (
+        <p role="alert" className="text-rose-700">Could not send the request. Refresh matches and try again.</p>
+      )}
       {isLoading ? (
         <div className="text-center py-16">
           <div className="inline-block animate-spin w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full"></div>

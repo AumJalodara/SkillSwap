@@ -1,0 +1,33 @@
+name: SkillSwap checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: skillswap
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: skillswap_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U skillswap -d skillswap_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: pip install -r backend/requirements.txt pytest
+      - run: python -m pytest -q
+        working-directory: backend
+      - run: python e2e_test.py
+      - run: python e2e_test.py --postgres-ci
+      - run: npm ci && npm run lint && npm test && npm run build
+        working-directory: frontend

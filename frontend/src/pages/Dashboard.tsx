@@ -9,7 +9,7 @@ export default function Dashboard() {
   const queryClient = useQueryClient();
 
   const { data: credits, isLoading: creditsLoading } = useQuery({
-    queryKey: ['credits'],
+    queryKey: ['credits_balance'],
     queryFn: async () => {
       const res = await api.get('/credits/balance');
       return res.data.balance;
@@ -24,9 +24,21 @@ export default function Dashboard() {
     }
   });
 
-  // Since we haven't built all aggregate endpoints yet, we'll mock some dashboard stats 
-  // based on the UI requirements while wiring up the available APIs
-  
+  const lessons = useQuery({
+    queryKey: ['sessions'],
+    refetchInterval: 60000,
+    queryFn: async () => (await api.get('/sessions/')).data
+  });
+  const upcoming = (lessons.data ?? [])
+    .filter((s: any) => s.status === 'SCHEDULED' && Date.parse(s.scheduled_at) >= lessons.dataUpdatedAt)
+    .sort((a: any, b: any) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at))
+    .slice(0, 3);
+
+  const matches = useQuery({
+    queryKey: ['recommendations'],
+    queryFn: async () => (await api.get('/matches/recommendations')).data
+  });
+
   const { data: pendingMatches = [], isLoading: matchesLoading } = useQuery({
     queryKey: ['pending_matches'],
     queryFn: async () => {
@@ -95,9 +107,14 @@ export default function Dashboard() {
               <Clock className="w-5 h-5 mr-2 text-indigo-500" />
               Upcoming Sessions
             </h2>
-            <div className="text-center py-8 text-slate-500 border border-dashed border-slate-200 rounded-lg">
-              Check your <Link to="/sessions" className="text-indigo-600 hover:underline">Sessions tab</Link> to manage them.
-            </div>
+            {lessons.isLoading ? 'Loading sessions...' : lessons.isError ? 'Could not load sessions.' :
+              upcoming.length === 0 ? <p>No upcoming sessions.</p> : upcoming.map((lesson: any) => (
+                <Link key={lesson.id} to="/sessions" className="block border-t border-slate-100 py-3 hover:text-indigo-700">
+                  <strong>{lesson.skill.name}</strong> with {lesson.teacher_id === user?.id ? lesson.learner.name : lesson.teacher.name}
+                  <div className="text-sm text-slate-500">{new Date(lesson.scheduled_at).toLocaleString()} · {lesson.duration_minutes} min</div>
+                </Link>
+              ))}
+            <Link to="/sessions" className="mt-3 inline-block text-indigo-600 hover:underline">Manage sessions</Link>
           </div>
           
           <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
@@ -146,12 +163,13 @@ export default function Dashboard() {
               <h2 className="text-xl font-bold text-slate-900">Top Matches</h2>
               <Link to="/discover" className="text-sm text-indigo-600 hover:underline">View all</Link>
             </div>
-            <div className="text-center py-8 text-slate-500 border border-dashed border-slate-200 rounded-lg">
-              <p className="mb-4">Find students to match with!</p>
-              <Link to="/discover" className="bg-indigo-50 text-indigo-600 px-4 py-2 rounded-lg font-medium hover:bg-indigo-100 transition-colors">
-                Discover Matches
-              </Link>
-            </div>
+            {matches.isLoading ? 'Finding matches...' : matches.isError ? 'Could not load matches.' :
+              matches.data?.length ? matches.data.slice(0, 3).map((match: any) => (
+                <Link key={match.user_id} to="/discover" className="block border-t border-slate-100 py-3 hover:text-indigo-700">
+                  <strong>{match.name}</strong>
+                  <p className="text-sm text-slate-500">{match.teaches.length ? 'Teaches ' + match.teaches.join(', ') : 'Wants to learn ' + match.wants.join(', ')}</p>
+                </Link>
+              )) : <Link to="/skills" className="text-indigo-600">Update your skills to find matches</Link>}
           </div>
         </div>
       </div>
